@@ -206,15 +206,21 @@ export class JiraClient {
     params: Record<string, string | undefined>,
   ): Promise<{ issues: Issue[]; truncated: boolean }> {
     const raws: RawIssue[] = [];
-    let total = 0;
-    for (let startAt = 0; startAt < MAX_ISSUES; ) {
-      const page = await this.get<RawIssuePage>(path, { ...params, fields: ISSUE_FIELDS.join(","), startAt, maxResults: 100 });
+    const pageSize = 100;
+    let more = true;
+    for (let startAt = 0; more && raws.length < MAX_ISSUES; ) {
+      const page = await this.get<RawIssuePage>(path, { ...params, fields: ISSUE_FIELDS.join(","), startAt, maxResults: pageSize });
       const got = page?.issues ?? [];
       raws.push(...got);
-      total = page?.total ?? raws.length;
       startAt += got.length;
-      if (!got.length || startAt >= total) break;
+      // Jira may leave total or isLast out, and may cap the page below what was asked,
+      // so a page is the last one only when it says so, the total is reached, or it comes back short.
+      const total = typeof page?.total === "number" ? page.total : undefined;
+      more =
+        got.length > 0 &&
+        page?.isLast !== true &&
+        (total !== undefined ? startAt < total : got.length >= Math.min(pageSize, page?.maxResults ?? pageSize));
     }
-    return { issues: normalizeIssues(this.creds.site, raws.slice(0, MAX_ISSUES)), truncated: total > MAX_ISSUES };
+    return { issues: normalizeIssues(this.creds.site, raws.slice(0, MAX_ISSUES)), truncated: more || raws.length > MAX_ISSUES };
   }
 }

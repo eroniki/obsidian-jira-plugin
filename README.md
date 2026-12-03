@@ -30,7 +30,7 @@ from the [latest release](https://github.com/eroniki/obsidian-jira-plugin/releas
   grouped by status category (To do, In progress, Done).
 - A quick filter box that matches words in the key, summary, status, type, priority, assignee and labels.
 - Click an issue key to open it in Jira.
-- Auto refresh, off by default.
+- Auto refresh, off by default, at most once a minute and at least once a day.
 - Works on desktop and mobile.
 
 ### Plans

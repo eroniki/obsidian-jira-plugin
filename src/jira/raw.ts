@@ -34,6 +34,7 @@ export interface RawIssuePage {
   startAt?: number;
   maxResults?: number;
   total?: number;
+  isLast?: boolean;
 }
 
 /** GET /rest/agile/1.0/board/{id}/sprint */

@@ -144,6 +144,34 @@ describe("agile endpoints", () => {
     expect(f.calls[0].url.searchParams.get("jql")).toBe(KANBAN_JQL);
   });
 
+  it("pages past 100 issues when Jira leaves total out", async () => {
+    let n = 0;
+    const f = fake((u) => {
+      const size = u.searchParams.get("startAt") === "200" ? 30 : 100;
+      return ok({ issues: Array.from({ length: size }, () => rawIssue(`ABC-${++n}`)) });
+    });
+    const res = await new JiraClient(creds, f.transport).boardIssues(4);
+    expect(res.issues).toHaveLength(230);
+    expect(res.truncated).toBe(false);
+    expect(f.calls).toHaveLength(3);
+  });
+
+  it("keeps paging when Jira caps the page size below what was asked", async () => {
+    let n = 0;
+    const f = fake((u) =>
+      u.searchParams.get("startAt") === "50"
+        ? ok({ issues: [rawIssue(`ABC-${++n}`)], maxResults: 50 })
+        : ok({ issues: Array.from({ length: 50 }, () => rawIssue(`ABC-${++n}`)), maxResults: 50 }),
+    );
+    expect((await new JiraClient(creds, f.transport).boardIssues(4)).issues).toHaveLength(51);
+  });
+
+  it("stops on isLast even when the page is full", async () => {
+    const f = fake(() => ok({ issues: Array.from({ length: 100 }, (_, i) => rawIssue(`ABC-${i + 1}`)), isLast: true }));
+    await new JiraClient(creds, f.transport).boardIssues(4);
+    expect(f.calls).toHaveLength(1);
+  });
+
   it("caps sprint issues at MAX_ISSUES", async () => {
     let n = 0;
     const f = fake(() => ok({ issues: Array.from({ length: 100 }, () => rawIssue(`ABC-${++n}`)), total: 5000 }));

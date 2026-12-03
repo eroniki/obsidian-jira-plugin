@@ -19,6 +19,7 @@ interface Loaded {
   truncated: boolean;
   board?: Board;
   sprints?: Sprint[];
+  sprintId?: number;
 }
 
 export class JiraView extends ItemView {
@@ -106,8 +107,11 @@ export class JiraView extends ItemView {
     this.update();
     try {
       const loaded = await this.fetch(saved);
-      if (seq !== this.loadSeq) return; // a newer load started meanwhile
+      // A newer load (a sprint picked, a manual refresh) started meanwhile: drop this reply, so a
+      // late answer for the sprint just left can't show it or become the selection again.
+      if (seq !== this.loadSeq) return;
       this.loaded = loaded;
+      if (loaded.board) this.sprintId = loaded.sprintId;
       this.error = undefined;
       if (loaded.board) await this.plugin.rememberName(saved.id, loaded.board.name);
     } catch (e) {
@@ -124,9 +128,7 @@ export class JiraView extends ItemView {
   private async fetch(saved: SavedView): Promise<Loaded> {
     const client = this.plugin.client();
     if (saved.kind === "jql") return client.search(saved.jql ?? "");
-    const content = await client.boardContent(saved.boardId ?? 0, this.sprintId);
-    this.sprintId = content.sprintId;
-    return content;
+    return client.boardContent(saved.boardId ?? 0, this.sprintId);
   }
 
   /** Builds the whole view. Reloads use update(), which leaves the filter box alone. */
@@ -200,14 +202,14 @@ export class JiraView extends ItemView {
   }
 
   private renderBody(body: HTMLElement): void {
-    const top = this.contentEl.scrollTop;
-    const left = body.querySelector(".jb-board, .jb-table-wrap")?.scrollLeft ?? 0;
-    const columns = Array.from(body.querySelectorAll(".jb-cards"), (el) => el.scrollTop);
+    // The body scrolls (both ways on a board); a JQL table scrolls sideways in its own wrapper.
+    const { scrollTop, scrollLeft } = body;
+    const tableLeft = body.querySelector(".jb-table-wrap")?.scrollLeft ?? 0;
     this.fillBody(body);
-    this.contentEl.scrollTop = top;
-    const wide = body.querySelector(".jb-board, .jb-table-wrap");
-    if (wide) wide.scrollLeft = left;
-    body.querySelectorAll(".jb-cards").forEach((el, i) => (el.scrollTop = columns[i] ?? 0));
+    body.scrollTop = scrollTop;
+    body.scrollLeft = scrollLeft;
+    const table = body.querySelector(".jb-table-wrap");
+    if (table) table.scrollLeft = tableLeft;
   }
 
   private fillBody(body: HTMLElement): void {

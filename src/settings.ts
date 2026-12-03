@@ -1,6 +1,9 @@
 import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import type JiraBoardsPlugin from "./main";
 import { normalizeSite, parseBoardId } from "./jira/site";
+import { clampRefreshMinutes } from "./refresh";
+
+export { clampRefreshMinutes, MAX_REFRESH_MINUTES } from "./refresh";
 
 export interface SavedView {
   /** Stable id, so open tabs survive renames and reordering. */
@@ -30,10 +33,6 @@ export const DEFAULT_SETTINGS: JiraBoardsSettings = {
 };
 
 /** 0 (off) or at least one minute, so a typo like 0.001 can't hammer the Jira API. */
-export function clampRefreshMinutes(n: number): number {
-  return Number.isFinite(n) && n > 0 ? Math.max(1, n) : 0;
-}
-
 export function newViewId(existing: SavedView[]): string {
   for (;;) {
     const id = Math.random().toString(36).slice(2, 10);
@@ -104,7 +103,7 @@ export class JiraBoardsSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName("Auto refresh")
-      .setDesc("Minutes between automatic refreshes of open views. 0 turns it off.")
+      .setDesc("Minutes between automatic refreshes of open views, at most 1440 (one day). 0 turns it off.")
       .addText((text) =>
         text.setValue(String(settings.refreshMinutes)).onChange(async (value) => {
           settings.refreshMinutes = clampRefreshMinutes(Number(value));
