@@ -16,5 +16,5 @@ The plugin needs your Atlassian account email and an API token to read your Jira
 ## Reporting a vulnerability
 
 Please don't open a public issue. Use GitHub's private reporting:
-<https://github.com/eroniki/obsidian-jira-boards/security/advisories/new>.
+<https://github.com/eroniki/obsidian-jira-plugin/security/advisories/new>.
 You'll get a reply within a week.

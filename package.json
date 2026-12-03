@@ -1,5 +1,5 @@
 {
-  "name": "obsidian-jira-boards",
+  "name": "obsidian-jira-plugin",
   "version": "0.1.0",
   "description": "View Jira Cloud boards, sprints and JQL lists inside Obsidian",
   "main": "main.js",
@@ -22,12 +22,12 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/eroniki/obsidian-jira-boards.git"
+    "url": "git+https://github.com/eroniki/obsidian-jira-plugin.git"
   },
   "bugs": {
-    "url": "https://github.com/eroniki/obsidian-jira-boards/issues"
+    "url": "https://github.com/eroniki/obsidian-jira-plugin/issues"
   },
-  "homepage": "https://github.com/eroniki/obsidian-jira-boards#readme",
+  "homepage": "https://github.com/eroniki/obsidian-jira-plugin#readme",
   "engines": {
     "node": ">=20.19"
   },

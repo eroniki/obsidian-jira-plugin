@@ -17,7 +17,7 @@ See your Jira Cloud boards, sprints and saved searches in an Obsidian tab, next 
 ## Install
 
 Not in Obsidian's community directory yet. To install by hand, download `main.js`, `manifest.json` and `styles.css`
-from the [latest release](https://github.com/eroniki/obsidian-jira-boards/releases/latest) into
+from the [latest release](https://github.com/eroniki/obsidian-jira-plugin/releases/latest) into
 `<vault>/.obsidian/plugins/jira-boards/`, then enable the plugin.
 
 ## Features

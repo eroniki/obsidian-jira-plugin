@@ -13,4 +13,4 @@ All notable changes to this plugin are listed here. The format follows
 - JQL lists as a table or grouped by status category.
 - A quick filter, links to each issue in Jira, auto refresh and a connection test in settings.
 
-[Unreleased]: https://github.com/eroniki/obsidian-jira-boards/commits/main
+[Unreleased]: https://github.com/eroniki/obsidian-jira-plugin/commits/main
