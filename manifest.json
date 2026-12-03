@@ -1,0 +1,10 @@
+{
+  "id": "jira-boards",
+  "name": "Jira Boards",
+  "version": "0.1.0",
+  "minAppVersion": "1.7.2",
+  "description": "View Jira Cloud boards, sprints and JQL lists in a tab.",
+  "author": "eroniki",
+  "authorUrl": "https://github.com/eroniki",
+  "isDesktopOnly": false
+}

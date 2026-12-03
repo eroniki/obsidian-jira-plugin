@@ -1,0 +1,108 @@
+import { Notice, Plugin, requestUrl, SuggestModal, type App } from "obsidian";
+import { JiraClient, type Transport } from "./jira/client";
+import { normalizeSite } from "./jira/site";
+import { DEFAULT_SETTINGS, JiraBoardsSettingTab, type JiraBoardsSettings, type SavedView } from "./settings";
+import { JiraView, VIEW_TYPE_JIRA } from "./ui/JiraView";
+
+/** requestUrl goes through Obsidian's network layer, which avoids CORS and works on mobile. */
+const obsidianTransport: Transport = async (url, headers) => {
+  const res = await requestUrl({ url, method: "GET", headers, throw: false });
+  let json: unknown = null;
+  try {
+    json = res.json;
+  } catch {
+    json = { message: res.text };
+  }
+  return { status: res.status, json };
+};
+
+export default class JiraBoardsPlugin extends Plugin {
+  settings: JiraBoardsSettings = DEFAULT_SETTINGS;
+
+  async onload(): Promise<void> {
+    await this.loadSettings();
+    this.registerView(VIEW_TYPE_JIRA, (leaf) => new JiraView(leaf, this));
+    this.addSettingTab(new JiraBoardsSettingTab(this.app, this));
+    this.addRibbonIcon("layout-dashboard", "Open Jira view", () => this.pickView());
+    this.addCommand({ id: "open-view", name: "Open view", callback: () => this.pickView() });
+    this.addCommand({
+      id: "refresh-views",
+      name: "Refresh open views",
+      callback: () => this.jiraViews().forEach((v) => void v.reload()),
+    });
+  }
+
+  client(): JiraClient {
+    const { site, email, token } = this.settings;
+    return new JiraClient({ site: normalizeSite(site) ?? "", email, token }, obsidianTransport);
+  }
+
+  jiraViews(): JiraView[] {
+    return this.app.workspace
+      .getLeavesOfType(VIEW_TYPE_JIRA)
+      .map((l) => l.view)
+      .filter((v): v is JiraView => v instanceof JiraView);
+  }
+
+  pickView(): void {
+    const views = this.settings.views;
+    if (!this.settings.site || !this.settings.token) {
+      new Notice("Add your Jira site, email and API token in Settings → Jira Boards first.");
+      return;
+    }
+    if (!views.length) {
+      new Notice("Add a board or a JQL list in Settings → Jira Boards first.");
+      return;
+    }
+    if (views.length === 1) void this.openView(views[0].id);
+    else new ViewPicker(this.app, views, (v) => void this.openView(v.id)).open();
+  }
+
+  async openView(id: string): Promise<void> {
+    const existing = this.app.workspace.getLeavesOfType(VIEW_TYPE_JIRA).find((l) => l.view.getState().id === id);
+    const leaf = existing ?? this.app.workspace.getLeaf("tab");
+    if (!existing) await leaf.setViewState({ type: VIEW_TYPE_JIRA, active: true, state: { id } });
+    await this.app.workspace.revealLeaf(leaf);
+  }
+
+  /** A board added by number gets its real name after the first load. */
+  async rememberName(id: string, name: string): Promise<void> {
+    const saved = this.settings.views.find((v) => v.id === id);
+    if (saved?.kind === "board" && saved.name !== name && /^Board \d+$/.test(saved.name)) {
+      saved.name = name;
+      await this.saveData(this.settings);
+    }
+  }
+
+  async loadSettings(): Promise<void> {
+    const saved = (await this.loadData()) as Partial<JiraBoardsSettings> | null;
+    this.settings = { ...DEFAULT_SETTINGS, ...saved };
+    this.settings.views = [...(this.settings.views ?? [])];
+  }
+
+  async saveSettings(): Promise<void> {
+    await this.saveData(this.settings);
+    this.jiraViews().forEach((v) => v.scheduleRefresh());
+  }
+}
+
+class ViewPicker extends SuggestModal<SavedView> {
+  constructor(app: App, private readonly views: SavedView[], private readonly onPick: (v: SavedView) => void) {
+    super(app);
+    this.setPlaceholder("Pick a Jira board or list");
+  }
+
+  getSuggestions(query: string): SavedView[] {
+    const q = query.toLowerCase();
+    return this.views.filter((v) => v.name.toLowerCase().includes(q) || (v.jql ?? "").toLowerCase().includes(q));
+  }
+
+  renderSuggestion(v: SavedView, el: HTMLElement): void {
+    el.createDiv({ text: v.name });
+    el.createEl("small", { cls: "jb-muted", text: v.kind === "board" ? `Board ${v.boardId ?? ""}` : (v.jql ?? "") });
+  }
+
+  onChooseSuggestion(v: SavedView): void {
+    this.onPick(v);
+  }
+}
