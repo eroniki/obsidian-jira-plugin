@@ -3,7 +3,6 @@ import type JiraBoardsPlugin from "../main";
 import type { Board, Issue, Sprint } from "../model";
 import type { SavedView } from "../settings";
 import { clampRefreshMinutes } from "../settings";
-import { KANBAN_JQL } from "../jira/client";
 import { groupByCategory, groupByColumns, quickFilter, type IssueGroup } from "../views/board";
 
 export const VIEW_TYPE_JIRA = "jira-boards-view";
@@ -32,6 +31,8 @@ export class JiraView extends ItemView {
   private quick = "";
   private refreshTimer?: number;
   private loadSeq = 0;
+  /** The parts a reload updates in place, so the filter box keeps focus and the view keeps its scroll. */
+  private parts?: { title: HTMLElement; refresh: HTMLElement; sprintSlot: HTMLElement; goal: HTMLElement; body: HTMLElement };
 
   constructor(leaf: WorkspaceLeaf, private readonly plugin: JiraBoardsPlugin) {
     super(leaf);
@@ -98,11 +99,11 @@ export class JiraView extends ItemView {
     const seq = ++this.loadSeq;
     if (!saved) {
       this.error = "This view was removed in settings.";
-      this.render();
+      this.update();
       return;
     }
     this.loading = true;
-    this.render();
+    this.update();
     try {
       const loaded = await this.fetch(saved);
       if (seq !== this.loadSeq) return; // a newer load started meanwhile
@@ -115,7 +116,7 @@ export class JiraView extends ItemView {
     } finally {
       if (seq === this.loadSeq) {
         this.loading = false;
-        this.render();
+        this.update();
       }
     }
   }
@@ -123,15 +124,12 @@ export class JiraView extends ItemView {
   private async fetch(saved: SavedView): Promise<Loaded> {
     const client = this.plugin.client();
     if (saved.kind === "jql") return client.search(saved.jql ?? "");
-    const boardId = saved.boardId ?? 0;
-    const board = await client.board(boardId);
-    if (board.type !== "scrum") return { board, ...(await client.boardIssues(boardId, KANBAN_JQL)) };
-    const sprints = await client.sprints(boardId);
-    if (this.sprintId === undefined || !sprints.some((s) => s.id === this.sprintId)) this.sprintId = sprints[0]?.id;
-    if (this.sprintId === undefined) return { board, sprints, issues: [], truncated: false };
-    return { board, sprints, ...(await client.sprintIssues(boardId, this.sprintId)) };
+    const content = await client.boardContent(saved.boardId ?? 0, this.sprintId);
+    this.sprintId = content.sprintId;
+    return content;
   }
 
+  /** Builds the whole view. Reloads use update(), which leaves the filter box alone. */
   private render(): void {
     const root = this.contentEl;
     root.empty();
@@ -141,9 +139,6 @@ export class JiraView extends ItemView {
     const header = root.createDiv({ cls: "jb-header" });
     const titleRow = header.createDiv({ cls: "jb-title-row" });
     const title = titleRow.createEl("h3", { cls: "jb-title" });
-    const board = this.loaded?.board;
-    if (board) title.createEl("a", { text: board.name, href: board.url });
-    else title.setText(saved?.name ?? "Jira");
 
     if (saved?.kind === "jql") {
       const toggle = titleRow.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Switch layout" } });
@@ -155,13 +150,40 @@ export class JiraView extends ItemView {
     }
     const refresh = titleRow.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Refresh" } });
     setIcon(refresh, "refresh-cw");
-    if (this.loading) refresh.addClass("jb-spinning");
     refresh.onclick = () => void this.reload();
 
     const controls = header.createDiv({ cls: "jb-filter-row" });
+    const sprintSlot = controls.createDiv({ cls: "jb-sprint-slot" });
+    const filter = controls.createEl("input", { cls: "jb-quick-filter", type: "search", placeholder: "Filter by key, summary, assignee, label…" });
+    filter.value = this.quick;
+    filter.oninput = () => {
+      this.quick = filter.value;
+      this.renderBody(body);
+    };
+    const goal = header.createDiv({ cls: "jb-muted jb-goal" });
+    const body = root.createDiv({ cls: "jb-body" });
+    this.parts = { title, refresh, sprintSlot, goal, body };
+    this.update();
+  }
+
+  /** Refreshes the title, spinner, sprint picker, goal and body in place. */
+  private update(): void {
+    const parts = this.parts;
+    if (!parts || !parts.body.isConnected) {
+      this.render();
+      return;
+    }
+    const { title, refresh, sprintSlot, goal, body } = parts;
+    const board = this.loaded?.board;
+    title.empty();
+    if (board) title.createEl("a", { text: board.name, href: board.url });
+    else title.setText(this.saved()?.name ?? "Jira");
+    refresh.toggleClass("jb-spinning", this.loading);
+
+    sprintSlot.empty();
     const sprints = this.loaded?.sprints;
     if (sprints?.length) {
-      const select = controls.createEl("select", { cls: "dropdown" });
+      const select = sprintSlot.createEl("select", { cls: "dropdown" });
       for (const s of sprints) {
         const opt = select.createEl("option", { text: s.state === "active" ? `${s.name} (active)` : s.name, value: String(s.id) });
         if (s.id === this.sprintId) opt.selected = true;
@@ -171,20 +193,24 @@ export class JiraView extends ItemView {
         void this.reload();
       };
     }
-    const filter = controls.createEl("input", { cls: "jb-quick-filter", type: "search", placeholder: "Filter by key, summary, assignee, label…" });
-    filter.value = this.quick;
-    filter.oninput = () => {
-      this.quick = filter.value;
-      this.renderBody(body);
-    };
     const sprint = sprints?.find((s) => s.id === this.sprintId);
-    if (sprint?.goal) header.createDiv({ cls: "jb-muted jb-goal", text: sprint.goal });
-
-    const body = root.createDiv({ cls: "jb-body" });
+    goal.setText(sprint?.goal ?? "");
+    goal.toggle(!!sprint?.goal);
     this.renderBody(body);
   }
 
   private renderBody(body: HTMLElement): void {
+    const top = this.contentEl.scrollTop;
+    const left = body.querySelector(".jb-board, .jb-table-wrap")?.scrollLeft ?? 0;
+    const columns = Array.from(body.querySelectorAll(".jb-cards"), (el) => el.scrollTop);
+    this.fillBody(body);
+    this.contentEl.scrollTop = top;
+    const wide = body.querySelector(".jb-board, .jb-table-wrap");
+    if (wide) wide.scrollLeft = left;
+    body.querySelectorAll(".jb-cards").forEach((el, i) => (el.scrollTop = columns[i] ?? 0));
+  }
+
+  private fillBody(body: HTMLElement): void {
     body.empty();
     if (this.error) {
       body.createDiv({ cls: "jb-error", text: this.error });

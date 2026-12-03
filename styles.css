@@ -7,6 +7,7 @@
 @keyframes jb-spin { to { transform: rotate(360deg); } }
 .jb-filter-row { display: flex; align-items: center; gap: 8px; padding: 6px 0 8px; flex-wrap: wrap; }
 .jb-quick-filter { flex: 1; min-width: 160px; }
+.jb-sprint-slot { display: contents; }
 .jb-goal { padding-bottom: 8px; font-size: var(--font-ui-smaller); }
 
 .jb-body { flex: 1; overflow: auto; padding: 12px; }

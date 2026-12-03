@@ -13,7 +13,7 @@ const obsidianTransport: Transport = async (url, headers) => {
   } catch {
     json = { message: res.text };
   }
-  return { status: res.status, json };
+  return { status: res.status, json, headers: res.headers };
 };
 
 export default class JiraBoardsPlugin extends Plugin {
@@ -46,7 +46,7 @@ export default class JiraBoardsPlugin extends Plugin {
 
   pickView(): void {
     const views = this.settings.views;
-    if (!this.settings.site || !this.settings.token) {
+    if (!this.settings.site || !this.settings.email || !this.settings.token) {
       new Notice("Add your Jira site, email and API token in Settings → Jira Boards first.");
       return;
     }

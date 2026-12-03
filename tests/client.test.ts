@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { basicAuth, JiraClient, JiraError, KANBAN_JQL, MAX_ISSUES, type HttpResponse, type Transport } from "../src/jira/client";
+import { basicAuth, JiraClient, JiraError, KANBAN_JQL, MAX_ISSUES, retryDelayMs, type HttpResponse, type Transport } from "../src/jira/client";
 import { rawIssue, SITE } from "./fixtures";
 
 const creds = { site: SITE, email: "me@example.com", token: "t0ken" };
@@ -50,6 +50,32 @@ describe("JiraClient.get", () => {
   });
 });
 
+describe("rate limiting", () => {
+  it("waits and retries a 429, then succeeds", async () => {
+    let n = 0;
+    const f = fake(() => (++n === 1 ? { status: 429, json: null, headers: { "Retry-After": "3" } } : ok({ displayName: "Ada" })));
+    const waits: number[] = [];
+    const client = new JiraClient(creds, f.transport, async (ms) => void waits.push(ms));
+    expect(await client.myself()).toBe("Ada");
+    expect(waits).toEqual([3000]);
+    expect(f.calls).toHaveLength(2);
+  });
+
+  it("gives up after two retries", async () => {
+    const f = fake(() => ({ status: 429, json: null }));
+    const waits: number[] = [];
+    const client = new JiraClient(creds, f.transport, async (ms) => void waits.push(ms));
+    await expect(client.myself()).rejects.toThrow(/rate limiting/);
+    expect(waits).toEqual([1000, 2000]);
+    expect(f.calls).toHaveLength(3);
+  });
+
+  it("caps the wait at ten seconds", () => {
+    expect(retryDelayMs({ "retry-after": "600" }, 0)).toBe(10_000);
+    expect(retryDelayMs({ "retry-after": "soon" }, 1)).toBe(2000);
+  });
+});
+
 describe("JiraClient.search", () => {
   it("follows nextPageToken and asks only for the fields it shows", async () => {
     const f = fake((u) =>
@@ -64,6 +90,14 @@ describe("JiraClient.search", () => {
     expect(f.calls[0].url.pathname).toBe("/rest/api/3/search/jql");
     expect(f.calls[0].url.searchParams.get("jql")).toBe("project = ABC ORDER BY rank");
     expect(f.calls[0].url.searchParams.get("fields")).toContain("summary");
+  });
+
+  it("keeps paging when a page leaves isLast out", async () => {
+    const f = fake((u) =>
+      u.searchParams.get("nextPageToken") ? ok({ issues: [rawIssue("ABC-2")] }) : ok({ issues: [rawIssue("ABC-1")], nextPageToken: "p2" }),
+    );
+    const res = await new JiraClient(creds, f.transport).search("x");
+    expect(res.issues.map((i) => i.key)).toEqual(["ABC-1", "ABC-2"]);
   });
 
   it("stops at the limit and says so", async () => {
@@ -117,5 +151,61 @@ describe("agile endpoints", () => {
     expect(res.issues).toHaveLength(MAX_ISSUES);
     expect(res.truncated).toBe(true);
     expect(f.calls[0].url.pathname).toBe("/rest/agile/1.0/board/4/sprint/1/issue");
+  });
+});
+
+describe("JiraClient.boardContent", () => {
+  /** A board of the given type; sprints is the sprint list, or a status code for the sprint call. */
+  function boardSite(type: string, sprints: unknown[] | number) {
+    return fake((u) => {
+      const path = u.pathname;
+      if (path.endsWith("/configuration")) return ok({ columnConfig: { columns: [{ name: "To Do", statuses: [{ id: "1" }] }] } });
+      if (path.endsWith("/sprint")) {
+        return typeof sprints === "number"
+          ? { status: sprints, json: { errorMessages: ["The board does not support sprints"] } }
+          : ok({ values: sprints, isLast: true });
+      }
+      if (path.includes("/sprint/")) return ok({ issues: [rawIssue("ABC-1")], total: 1 });
+      if (path.endsWith("/issue")) return ok({ issues: [rawIssue("ABC-2")], total: 1 });
+      return ok({ id: 4, name: "Team", type });
+    });
+  }
+  const active = { id: 7, name: "S7", state: "active" };
+
+  it("shows the active sprint of a team-managed board that runs sprints", async () => {
+    const f = boardSite("simple", [active]);
+    const res = await new JiraClient(creds, f.transport).boardContent(4);
+    expect(res.sprintId).toBe(7);
+    expect(res.sprints?.map((s) => s.name)).toEqual(["S7"]);
+    expect(res.issues.map((i) => i.key)).toEqual(["ABC-1"]);
+  });
+
+  it("treats a team-managed board without sprints as kanban", async () => {
+    for (const sprints of [[], 400]) {
+      const f = boardSite("simple", sprints);
+      const res = await new JiraClient(creds, f.transport).boardContent(4);
+      expect(res.sprints).toBeUndefined();
+      expect(res.issues.map((i) => i.key)).toEqual(["ABC-2"]);
+      expect(f.calls.at(-1)?.url.searchParams.get("jql")).toBe(KANBAN_JQL);
+    }
+  });
+
+  it("never asks a kanban board for sprints", async () => {
+    const f = boardSite("kanban", [active]);
+    await new JiraClient(creds, f.transport).boardContent(4);
+    expect(f.calls.some((c) => c.url.pathname.endsWith("/sprint"))).toBe(false);
+  });
+
+  it("keeps the chosen sprint, and says when a scrum board has none", async () => {
+    const two = [active, { id: 8, name: "S8", state: "future" }];
+    expect((await new JiraClient(creds, boardSite("scrum", two).transport).boardContent(4, 8)).sprintId).toBe(8);
+    expect((await new JiraClient(creds, boardSite("scrum", two).transport).boardContent(4, 99)).sprintId).toBe(7);
+    const none = await new JiraClient(creds, boardSite("scrum", []).transport).boardContent(4);
+    expect(none.sprints).toEqual([]);
+    expect(none.issues).toEqual([]);
+  });
+
+  it("reports a scrum board's sprint error instead of hiding it", async () => {
+    await expect(new JiraClient(creds, boardSite("scrum", 400).transport).boardContent(4)).rejects.toBeInstanceOf(JiraError);
   });
 });

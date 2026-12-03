@@ -5,6 +5,19 @@ import type { RawBoard, RawBoardConfig, RawError, RawIssue, RawIssuePage, RawJql
 export interface HttpResponse {
   status: number;
   json: unknown;
+  /** Response headers, lower-case names. Only retry-after is read. */
+  headers?: Record<string, string>;
+}
+
+/** What a board view shows: the board, its sprints when it has them, and the issues. */
+export interface BoardContent {
+  board: Board;
+  /** Set when the board runs sprints; empty when it has none active or planned. */
+  sprints?: Sprint[];
+  /** The sprint whose issues are shown. */
+  sprintId?: number;
+  issues: Issue[];
+  truncated: boolean;
 }
 
 /** Minimal GET transport so the client can run inside Obsidian (requestUrl) or in tests. */
@@ -33,6 +46,20 @@ export const MAX_ISSUES = 1000;
 /** Kanban boards keep done issues forever; show the open ones and those that changed lately. */
 export const KANBAN_JQL = "statusCategory != Done OR updated >= -14d";
 
+/** Retries after a 429, and the longest wait between them. */
+const RATE_LIMIT_RETRIES = 2;
+const MAX_RETRY_WAIT_MS = 10_000;
+
+const wait = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+/** How long to wait before retry number `attempt` (0-based): Retry-After when given, else 1 s, 2 s… */
+export function retryDelayMs(headers: Record<string, string> | undefined, attempt: number): number {
+  const header = Object.entries(headers ?? {}).find(([k]) => k.toLowerCase() === "retry-after")?.[1];
+  const seconds = header !== undefined ? Number(header) : NaN;
+  const ms = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 1000 * 2 ** attempt;
+  return Math.min(ms, MAX_RETRY_WAIT_MS);
+}
+
 /** Basic auth value for an Atlassian account email and API token (UTF-8 safe). */
 export function basicAuth(email: string, token: string): string {
   const bytes = new TextEncoder().encode(`${email}:${token}`);
@@ -56,17 +83,24 @@ function errorText(body: unknown): string | undefined {
 }
 
 export class JiraClient {
-  constructor(private readonly creds: Credentials, private readonly transport: Transport) {}
+  constructor(
+    private readonly creds: Credentials,
+    private readonly transport: Transport,
+    private readonly sleep: (ms: number) => Promise<void> = wait,
+  ) {}
 
   async get<T>(path: string, params: Record<string, string | number | undefined> = {}): Promise<T> {
     const { site, email, token } = this.creds;
     if (!site || !email || !token) {
       throw new JiraError("Add your Jira site, email and API token in the plugin settings.");
     }
-    const res = await this.transport(`${site}${path}${query(params)}`, {
-      Authorization: basicAuth(email, token),
-      Accept: "application/json",
-    });
+    const url = `${site}${path}${query(params)}`;
+    const headers = { Authorization: basicAuth(email, token), Accept: "application/json" };
+    let res = await this.transport(url, headers);
+    for (let attempt = 0; res.status === 429 && attempt < RATE_LIMIT_RETRIES; attempt++) {
+      await this.sleep(retryDelayMs(res.headers, attempt));
+      res = await this.transport(url, headers);
+    }
     if (res.status === 401) throw new JiraError("Jira rejected the email or API token (401). Check them in settings.", 401);
     if (res.status === 403) throw new JiraError(errorText(res.json) ?? "Your Jira account can't see this (403).", 403);
     if (res.status === 404) throw new JiraError(errorText(res.json) ?? "Not found on this Jira site (404).", 404);
@@ -95,7 +129,7 @@ export class JiraClient {
       });
       raws.push(...(page?.issues ?? []));
       nextPageToken = page?.nextPageToken;
-      if (page?.isLast !== false || !nextPageToken || !page?.issues?.length) break;
+      if (page?.isLast === true || !nextPageToken || !page?.issues?.length) break;
       if (raws.length >= limit) {
         truncated = true;
         break;
@@ -123,11 +157,38 @@ export class JiraClient {
       });
       const got = page?.values ?? [];
       values.push(...got);
-      if (page?.isLast !== false || !got.length) break;
+      // Some responses leave isLast out; a short page is then the last one.
+      if (page?.isLast === true || !got.length || (page?.isLast !== false && got.length < 50)) break;
       startAt += got.length;
     }
     const sprints = normalizeSprints(values);
     return [...sprints.filter((s) => s.state === "active"), ...sprints.filter((s) => s.state !== "active")];
+  }
+
+  /**
+   * A board's content. Company-managed boards say "scrum" or "kanban"; team-managed boards say
+   * "simple" whether or not they run sprints, so for those the sprints decide: a board with
+   * active or future sprints shows a sprint, any other shows open and recently updated issues.
+   */
+  async boardContent(boardId: number, sprintId?: number): Promise<BoardContent> {
+    const board = await this.board(boardId);
+    const sprints = board.type === "kanban" ? undefined : await this.sprintsIfSupported(boardId, board.type === "scrum");
+    if (!sprints || (!sprints.length && board.type !== "scrum")) {
+      return { board, ...(await this.boardIssues(boardId, KANBAN_JQL)) };
+    }
+    const chosen = sprints.some((s) => s.id === sprintId) ? sprintId : sprints[0]?.id;
+    if (chosen === undefined) return { board, sprints, issues: [], truncated: false };
+    return { board, sprints, sprintId: chosen, ...(await this.sprintIssues(boardId, chosen)) };
+  }
+
+  /** Sprints, or undefined when Jira says the board has sprints turned off (400). */
+  private async sprintsIfSupported(boardId: number, required: boolean): Promise<Sprint[] | undefined> {
+    try {
+      return await this.sprints(boardId);
+    } catch (e) {
+      if (!required && e instanceof JiraError && e.status === 400) return undefined;
+      throw e;
+    }
   }
 
   /** A sprint's issues in rank order. */

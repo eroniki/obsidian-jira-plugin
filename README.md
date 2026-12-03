@@ -22,7 +22,8 @@ from the [latest release](https://github.com/eroniki/obsidian-jira-plugin/releas
 
 ## Features
 
-- **Boards**: open a scrum or kanban board in a tab, with the board's own columns and status mapping.
+- **Boards**: open a scrum or kanban board in a tab, with the board's own columns and status mapping. A team-managed
+  board counts as scrum when it has active or future sprints, and as kanban otherwise.
   - Scrum boards open on the active sprint; a picker switches between active and future sprints, and the sprint goal shows under it.
   - Kanban boards show open issues and those updated in the last 14 days (`statusCategory != Done OR updated >= -14d`).
 - **JQL lists**: any Jira search as a table (key, summary, status, type, priority, assignee, updated), or as a board
