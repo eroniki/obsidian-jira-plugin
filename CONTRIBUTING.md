@@ -29,6 +29,8 @@ CI runs the same three. Please:
 - add a line to `CHANGELOG.md` under **Unreleased**;
 - update the README when a setting or command changes.
 
+[@eroniki](https://github.com/eroniki) reviews every pull request (see `.github/CODEOWNERS`).
+
 ## Code layout
 
 | Folder | What's there |
