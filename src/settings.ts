@@ -2,6 +2,7 @@ import { App, Notice, PluginSettingTab, Setting } from "obsidian";
 import type JiraBoardsPlugin from "./main";
 import { normalizeSite, parseBoardId } from "./jira/site";
 import { clampRefreshMinutes } from "./refresh";
+import { DEFAULT_CANVAS_FOLDER, type CanvasSettings } from "./canvas/canvasFile";
 
 export { clampRefreshMinutes, MAX_REFRESH_MINUTES } from "./refresh";
 
@@ -14,7 +15,7 @@ export interface SavedView {
   jql?: string;
 }
 
-export interface JiraBoardsSettings {
+export interface JiraBoardsSettings extends CanvasSettings {
   /** https://<site>.atlassian.net */
   site: string;
   email: string;
@@ -30,6 +31,8 @@ export const DEFAULT_SETTINGS: JiraBoardsSettings = {
   token: "",
   views: [],
   refreshMinutes: 0,
+  canvasFolder: DEFAULT_CANVAS_FOLDER,
+  canvases: {},
 };
 
 /** 0 (off) or at least one minute, so a typo like 0.001 can't hammer the Jira API. */
@@ -109,6 +112,19 @@ export class JiraBoardsSettingTab extends PluginSettingTab {
           settings.refreshMinutes = clampRefreshMinutes(Number(value));
           await this.plugin.saveSettings();
         }),
+      );
+
+    new Setting(containerEl)
+      .setName("Canvas folder")
+      .setDesc("Where \u201cOpen as canvas\u201d puts board canvases. Each canvas updates when its board refreshes; your own notes and arrows on it are kept.")
+      .addText((text) =>
+        text
+          .setPlaceholder(DEFAULT_CANVAS_FOLDER)
+          .setValue(settings.canvasFolder)
+          .onChange(async (value) => {
+            settings.canvasFolder = value.trim();
+            await this.plugin.saveSettings();
+          }),
       );
 
     new Setting(containerEl).setName("Views").setHeading();

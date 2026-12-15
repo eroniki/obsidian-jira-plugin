@@ -8,6 +8,9 @@ All notable changes to this plugin are listed here. The format follows
 
 ### Added
 
+- **Open as canvas**: writes the view to a canvas file and opens it in Obsidian's Canvas, columns as groups and
+  issues as cards, the same look as the GitLab, GitHub and Jira board plugins. The canvas updates when the view
+  refreshes and keeps your own notes and arrows on it.
 - Open a Jira Cloud scrum or kanban board in a tab, with the board's columns. Scrum boards open on the active sprint,
   with a sprint picker and the sprint goal. Team-managed boards open on their sprints when they run any.
 - JQL lists as a table or grouped by status category.
