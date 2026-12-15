@@ -11,7 +11,8 @@ See your Jira Cloud boards, sprints and saved searches in an Obsidian tab, next 
   Jira Data Center and Server aren't supported yet.
 - **Network use.** The plugin talks only to your own Jira site, and only when you open or refresh a view or test
   the connection. Nothing is sent anywhere else, and there is no telemetry.
-- **It only reads.** Nothing in this version changes anything in Jira.
+- **It only reads Jira.** Nothing in this version changes anything in Jira. It writes to your vault only when you
+  open a view as canvas: one canvas file per view, in the folder you choose.
 - **Your token is stored in plain text** in `.obsidian/plugins/jira-boards/data.json`. See [SECURITY.md](SECURITY.md).
 
 ## Install
@@ -52,6 +53,19 @@ from the [latest release](https://github.com/eroniki/obsidian-jira-plugin/releas
 4. Run **Jira Boards: Open view** or click the ribbon icon.
 
 A view shows at most 1,000 issues and says so when there are more.
+
+## Board canvas
+
+The **layout-grid** button in a view's header, or the command **Open current view as canvas**, writes the view to a canvas file
+in your vault (folder **Board canvases**, changeable in settings) and opens it in Obsidian's own Canvas. Columns
+are groups, issues are cards with their key, title, labels, fields and assignees, done cards are green, and
+swimlanes stack under each other. The canvas updates each time the view refreshes. Your own notes, cards and
+arrows on it are kept, and a card you moved stays where you put it until the view changes. Delete the canvas
+file to stop the updates.
+
+The GitHub Projects, GitLab Boards and Jira Boards plugins share this canvas code, so a board looks the same
+whichever service it comes from. `src/canvas/boardCanvas.ts`, `src/canvas/canvasFile.ts` and
+`tests/boardCanvas.test.ts` are identical in all three repositories; change them in all three together.
 
 ## Development
 

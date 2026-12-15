@@ -3,6 +3,8 @@ import { JiraClient, type Transport } from "./jira/client";
 import { normalizeSite } from "./jira/site";
 import { DEFAULT_SETTINGS, JiraBoardsSettingTab, type JiraBoardsSettings, type SavedView } from "./settings";
 import { JiraView, VIEW_TYPE_JIRA } from "./ui/JiraView";
+import { refreshBoardCanvas, showBoardCanvas, trackCanvasRenames } from "./canvas/canvasFile";
+import type { CanvasBoard } from "./canvas/boardCanvas";
 
 /** requestUrl goes through Obsidian's network layer, which avoids CORS and works on mobile. */
 const obsidianTransport: Transport = async (url, headers) => {
@@ -30,6 +32,27 @@ export default class JiraBoardsPlugin extends Plugin {
       name: "Refresh open views",
       callback: () => this.jiraViews().forEach((v) => void v.reload()),
     });
+    this.addCommand({
+      id: "open-as-canvas",
+      name: "Open current view as canvas",
+      checkCallback: (checking) => {
+        const view = this.app.workspace.getActiveViewOfType(JiraView);
+        if (!view) return false;
+        if (!checking) view.openCanvas();
+        return true;
+      },
+    });
+    trackCanvasRenames(this, () => this.settings, () => this.saveData(this.settings));
+  }
+
+  /** Writes a view's canvas and opens it. */
+  showCanvas(viewId: string, board: CanvasBoard): Promise<void> {
+    return showBoardCanvas(this.app, this.settings, () => this.saveData(this.settings), viewId, board);
+  }
+
+  /** Updates a view's canvas, when it has one. */
+  refreshCanvas(viewId: string, board: CanvasBoard): Promise<void> {
+    return refreshBoardCanvas(this.app, this.settings, () => this.saveData(this.settings), viewId, board);
   }
 
   client(): JiraClient {
@@ -78,6 +101,7 @@ export default class JiraBoardsPlugin extends Plugin {
     const saved = (await this.loadData()) as Partial<JiraBoardsSettings> | null;
     this.settings = { ...DEFAULT_SETTINGS, ...saved };
     this.settings.views = [...(this.settings.views ?? [])];
+    this.settings.canvases = { ...(this.settings.canvases ?? {}) };
   }
 
   async saveSettings(): Promise<void> {

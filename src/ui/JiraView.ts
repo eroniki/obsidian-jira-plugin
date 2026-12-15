@@ -1,9 +1,12 @@
-import { ItemView, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
+import { ItemView, Notice, setIcon, type ViewStateResult, type WorkspaceLeaf } from "obsidian";
 import type JiraBoardsPlugin from "../main";
 import type { Board, Issue, Sprint } from "../model";
 import type { SavedView } from "../settings";
 import { clampRefreshMinutes } from "../settings";
 import { groupByCategory, groupByColumns, quickFilter, type IssueGroup } from "../views/board";
+import { jiraCanvas } from "../canvas/fromJira";
+import type { CanvasBoard } from "../canvas/boardCanvas";
+import { normalizeSite } from "../jira/site";
 
 export const VIEW_TYPE_JIRA = "jira-boards-view";
 
@@ -114,6 +117,8 @@ export class JiraView extends ItemView {
       if (loaded.board) this.sprintId = loaded.sprintId;
       this.error = undefined;
       if (loaded.board) await this.plugin.rememberName(saved.id, loaded.board.name);
+      const canvas = this.canvasBoard();
+      if (canvas) await this.plugin.refreshCanvas(saved.id, canvas);
     } catch (e) {
       if (seq !== this.loadSeq) return;
       this.error = e instanceof Error ? e.message : String(e);
@@ -129,6 +134,26 @@ export class JiraView extends ItemView {
     const client = this.plugin.client();
     if (saved.kind === "jql") return client.search(saved.jql ?? "");
     return client.boardContent(saved.boardId ?? 0, this.sprintId);
+  }
+
+  /** What this view shows, as the shared board canvas (the quick filter aside). */
+  private canvasBoard(): CanvasBoard | undefined {
+    const saved = this.saved();
+    const loaded = this.loaded;
+    if (!saved || !loaded) return undefined;
+    const site = normalizeSite(this.plugin.settings.site);
+    const url = saved.kind === "jql" && site ? `${site}/issues/?jql=${encodeURIComponent(saved.jql ?? "")}` : undefined;
+    return jiraCanvas({ name: saved.name, url, ...loaded });
+  }
+
+  /** Writes this view to a .canvas file in the vault and opens it in Obsidian's Canvas. */
+  openCanvas(): void {
+    const board = this.canvasBoard();
+    if (!board) {
+      new Notice("Load the view first.");
+      return;
+    }
+    void this.plugin.showCanvas(this.viewId, board);
   }
 
   /** Builds the whole view. Reloads use update(), which leaves the filter box alone. */
@@ -150,6 +175,9 @@ export class JiraView extends ItemView {
         this.render();
       };
     }
+    const canvas = titleRow.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Open as canvas" } });
+    setIcon(canvas, "layout-grid");
+    canvas.onclick = () => this.openCanvas();
     const refresh = titleRow.createEl("button", { cls: "clickable-icon", attr: { "aria-label": "Refresh" } });
     setIcon(refresh, "refresh-cw");
     refresh.onclick = () => void this.reload();
